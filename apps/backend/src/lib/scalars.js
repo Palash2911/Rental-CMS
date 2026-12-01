@@ -103,7 +103,8 @@ function toDateInput(value) {
  */
 export const DateTimeScalar = new GraphQLScalarType({
   name: "DateTime",
-  description: "An ISO 8601 timestamp in UTC, such as 2026-11-01T09:30:00.000Z.",
+  description:
+    "An ISO 8601 timestamp in UTC, such as 2026-11-01T09:30:00.000Z.",
   coerceOutputValue: toDateTimeOutput,
   coerceInputValue: toDateTimeInput,
   coerceInputLiteral: (ast) => toDateTimeInput(requireStringLiteral(ast)),
@@ -122,7 +123,11 @@ export const DateScalar = new GraphQLScalarType({
 });
 
 function isJsonValue(value) {
-  if (value === null || typeof value === "string" || typeof value === "boolean") {
+  if (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "boolean"
+  ) {
     return true;
   }
 
@@ -134,7 +139,10 @@ function isJsonValue(value) {
     return value.every(isJsonValue);
   }
 
-  if (typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+  if (
+    typeof value === "object" &&
+    Object.getPrototypeOf(value) === Object.prototype
+  ) {
     return Object.values(value).every(isJsonValue);
   }
 
@@ -163,12 +171,6 @@ export const JsonScalar = new GraphQLScalarType({
   coerceInputValue: rejectJsonInput,
   coerceInputLiteral: rejectJsonInput,
 });
-
-export const scalarTypeDefs = `
-  scalar DateTime
-  scalar Date
-  scalar JSON
-`;
 
 export const scalarResolvers = Object.freeze({
   DateTime: DateTimeScalar,

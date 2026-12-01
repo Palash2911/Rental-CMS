@@ -9,7 +9,7 @@ const POOL = Object.freeze({
   connectionTimeoutMillis: 5_000,
   idleTimeoutMillis: 30_000,
   // Client-side backstop: the query's promise rejects after this long. The server-side
-  // statement_timeout is set on the database role instead (docs/architecture.md, Neon setup):
+  // statement_timeout is set on the database role instead (docs/architecture/architecture.md, Neon setup):
   // pg sends a statement_timeout option as a startup parameter, which Neon's transaction-mode
   // PgBouncer would carry over to other clients sharing the server connection.
   query_timeout: 10_000,

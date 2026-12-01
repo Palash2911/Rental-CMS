@@ -10,6 +10,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // GraphQL Code Generator output (yarn codegen):
+    "src/lib/graphql/generated/**",
   ]),
 ]);
 
