@@ -5,6 +5,8 @@ import { activityLogResolvers } from "./activityLog/resolversActivityLog.js";
 import { activityLogTypeDefs } from "./activityLog/typeDefsActivityLog.js";
 import { billingResolvers } from "./billing/resolversBilling.js";
 import { billingTypeDefs } from "./billing/typeDefsBilling.js";
+import { contactResolvers } from "./contact/resolversContact.js";
+import { contactTypeDefs } from "./contact/typeDefsContact.js";
 import { houseResolvers } from "./house/resolversHouse.js";
 import { houseTypeDefs } from "./house/typeDefsHouse.js";
 import { invitationResolvers } from "./invitation/resolversInvitation.js";
@@ -55,6 +57,7 @@ export const schema = createSchema({
     leaveRequestTypeDefs,
     tenancyExportTypeDefs,
     activityLogTypeDefs,
+    contactTypeDefs,
   ],
   resolvers: [
     scalarResolvers,
@@ -71,5 +74,6 @@ export const schema = createSchema({
     leaveRequestResolvers,
     tenancyExportResolvers,
     activityLogResolvers,
+    contactResolvers,
   ],
 });

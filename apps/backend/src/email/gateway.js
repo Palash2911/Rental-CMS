@@ -108,12 +108,13 @@ export function createEmailClient(apiKey) {
 export function createEmailGateway(resend) {
   return Object.freeze({
     /**
-     * Sends one email with `idempotencyKey` (Resend keeps it 24 hours). Returns
-     * `{ id, alreadySent }`. Throws EmailDeliveryError for any failure.
+     * Sends one email with `idempotencyKey` (Resend keeps it 24 hours), and a Reply-To
+     * header when `replyTo` is given. Returns `{ id, alreadySent }`. Throws
+     * EmailDeliveryError for any failure.
      */
-    async send({ from, to, subject, html, text, idempotencyKey }) {
+    async send({ from, to, subject, html, text, replyTo, idempotencyKey }) {
       const { data, error, headers } = await resend.emails.send(
-        { from, to, subject, html, text },
+        { from, to, subject, html, text, ...(replyTo ? { replyTo } : {}) },
         { idempotencyKey, signal: AbortSignal.timeout(SEND_TIMEOUT_MS) },
       );
 

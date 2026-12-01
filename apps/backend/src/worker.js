@@ -62,6 +62,7 @@ const emailWorker = new Worker(
     emailGateway,
     from: config.email.from,
     devRedirect: config.email.devRedirect,
+    contactInbox: config.email.contactInbox,
     frontendUrl: config.frontendUrl,
     log,
     rateLimit: (ms) => emailQueue.rateLimit(ms),

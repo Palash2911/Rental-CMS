@@ -50,6 +50,7 @@ const VARIABLE_NAMES = Object.freeze([
   "EMAIL_FROM",
   "EMAIL_DEV_REDIRECT",
   "FRONTEND_URL",
+  "CONTACT_INBOX_EMAIL",
 ]);
 
 const REQUIREMENTS = Object.freeze({
@@ -77,6 +78,7 @@ const REQUIREMENTS = Object.freeze({
   EMAIL_FROM: 'must be an email address or "Name <address>"',
   EMAIL_DEV_REDIRECT: "must be an email address",
   FRONTEND_URL: "must be an http:// or https:// URL",
+  CONTACT_INBOX_EMAIL: "must be an email address",
 });
 
 const MISSING_REASON = "is required";
@@ -119,6 +121,7 @@ const envSchema = z.object({
     }),
   EMAIL_DEV_REDIRECT: z.email().optional(),
   FRONTEND_URL: z.url({ protocol: HTTP_PROTOCOL }).optional(),
+  CONTACT_INBOX_EMAIL: z.email().optional(),
 });
 
 // Blank entries such as `PORT=` in an env file count as unset.
@@ -221,6 +224,19 @@ function frontendUrlProblems(rawEnv) {
   return [];
 }
 
+// Contact form messages are emailed to this inbox; without it in production they would be
+// stored but never seen. Elsewhere the worker skips the send.
+function contactInboxProblems(rawEnv) {
+  if (
+    rawEnv.CONTACT_INBOX_EMAIL === undefined &&
+    rawEnv.NODE_ENV === NODE_ENVS.PRODUCTION
+  ) {
+    return [`CONTACT_INBOX_EMAIL ${MISSING_REASON} when NODE_ENV is production`];
+  }
+
+  return [];
+}
+
 /**
  * Validates an environment object (shaped like process.env) and returns the frozen config.
  * Throws an Error listing each failing variable by name and reason, never its value.
@@ -236,6 +252,7 @@ export function parseConfig(source) {
     ...stripeKeyProblems(rawEnv),
     ...emailRedirectProblems(rawEnv),
     ...frontendUrlProblems(rawEnv),
+    ...contactInboxProblems(rawEnv),
   ];
 
   if (problems.length > 0) {
@@ -272,6 +289,7 @@ export function parseConfig(source) {
       resendApiKey: env.RESEND_API_KEY,
       from: env.EMAIL_FROM,
       devRedirect: env.EMAIL_DEV_REDIRECT ?? null,
+      contactInbox: env.CONTACT_INBOX_EMAIL ?? null,
     }),
     frontendUrl: (env.FRONTEND_URL ?? DEFAULT_FRONTEND_URL).replace(/\/+$/, ""),
   });

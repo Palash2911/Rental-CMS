@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 
 import {
+  CONTACT_MESSAGE_RETENTION_DAYS,
   EXPIRED_INVITATION_RETENTION_DAYS,
   runCleanup,
   STRIPE_EVENT_RETENTION_DAYS,
 } from "../../src/jobs/cleanup.js";
 import { prisma, resetDatabase } from "../support/db.js";
 import {
+  createContactMessage,
   createHouse,
   createInvitation,
   createMemberInvitation,
@@ -62,7 +64,13 @@ describe("cleanup", () => {
 
     const summary = await runCleanup({ prisma }, { now: NOW });
 
-    assert.deepEqual(summary, { job: "cleanup", tenantInvitations: 1, memberInvitations: 1, stripeEvents: 0 });
+    assert.deepEqual(summary, {
+      job: "cleanup",
+      tenantInvitations: 1,
+      memberInvitations: 1,
+      stripeEvents: 0,
+      contactMessages: 0,
+    });
     const remaining = [...(await prisma.invitation.findMany()), ...(await prisma.memberInvitation.findMany())];
     assert.deepEqual(ids(remaining), ids(kept));
     assert.ok(doomed.every(({ id }) => !remaining.some((row) => row.id === id)));
@@ -97,5 +105,25 @@ describe("cleanup", () => {
     assert.deepEqual([first.tenantInvitations, first.stripeEvents], [5, 5]);
     assert.deepEqual([second.tenantInvitations, second.memberInvitations, second.stripeEvents], [0, 0, 0]);
     assert.equal(await prisma.invitation.count(), 0);
+  });
+
+  it("deletes contact messages received more than 180 days ago, in batches, and keeps newer ones", async () => {
+    const doomed = [];
+
+    for (let index = 0; index < 3; index += 1) {
+      doomed.push(await createContactMessage({ createdAt: daysBeforeNow(CONTACT_MESSAGE_RETENTION_DAYS + 1 + index) }));
+    }
+
+    const kept = [
+      await createContactMessage({ createdAt: daysBeforeNow(CONTACT_MESSAGE_RETENTION_DAYS - 1) }),
+      await createContactMessage({ createdAt: NOW }),
+    ];
+
+    const first = await runCleanup({ prisma }, { now: NOW, batchSize: 2 });
+    const second = await runCleanup({ prisma }, { now: NOW, batchSize: 2 });
+
+    assert.equal(first.contactMessages, doomed.length);
+    assert.equal(second.contactMessages, 0);
+    assert.deepEqual(ids(await prisma.contactMessage.findMany()), ids(kept));
   });
 });

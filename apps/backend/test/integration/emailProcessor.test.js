@@ -4,6 +4,7 @@ import { beforeEach, describe, it } from "node:test";
 import { RateLimitError, UnrecoverableError } from "bullmq";
 
 import {
+  contactMessageEmail,
   deletionScheduledEmail,
   paymentFailedEmail,
   tenantInvitationEmail,
@@ -13,6 +14,7 @@ import { createEmailProcessor, EMAIL_MAX_AGE_MS } from "../../src/email/processo
 import { prisma, resetDatabase } from "../support/db.js";
 import { emailJob, fakeEmailGateway } from "../support/email.js";
 import {
+  createContactMessage,
   createHouse,
   createInvitation,
   createOwnerAccount,
@@ -169,5 +171,112 @@ describe("email processor", () => {
 
     assert.equal(email.sent.length, 0);
     assert.deepEqual(log.entries.map((entry) => entry.level), ["error", "error"]);
+  });
+});
+
+describe("contact message email", () => {
+  const INBOX = "hello@example.test";
+
+  function contactProcessor(email, { contactInbox = INBOX, devRedirect = null } = {}) {
+    const log = recordingLogger();
+    const process = createEmailProcessor({
+      prisma,
+      emailGateway: email.gateway,
+      from: FROM,
+      devRedirect,
+      contactInbox,
+      frontendUrl: FRONTEND_URL,
+      log,
+      rateLimit: async () => {},
+    });
+    return { process, log };
+  }
+
+  async function contactJob(overrides = {}) {
+    const message = await createContactMessage({
+      name: "Morgan <b>Agent</b>",
+      email: "morgan@example.test",
+      business: "Harbour & Co",
+      topic: "ENTERPRISE",
+      message: "First line <script>alert(1)</script>\nSecond line",
+      ...overrides,
+    });
+    return { message, job: emailJob(contactMessageEmail({ contactMessageId: message.id })) };
+  }
+
+  it("sends to the contact inbox from EMAIL_FROM with Reply-To set to the sender, every value escaped", async () => {
+    const { job } = await contactJob();
+    const email = fakeEmailGateway();
+
+    const result = await contactProcessor(email).process(job);
+
+    assert.deepEqual(result, { sent: true, alreadySent: false });
+    const [sent] = email.sent;
+    assert.deepEqual(
+      { from: sent.from, to: sent.to, replyTo: sent.replyTo, idempotencyKey: sent.idempotencyKey },
+      { from: FROM, to: INBOX, replyTo: "morgan@example.test", idempotencyKey: job.id },
+    );
+    assert.equal(sent.subject, "Contact form: Enterprise plan from Morgan <b>Agent</b>");
+    assert.doesNotMatch(sent.html, /<script>|<b>Agent/);
+    assert.match(sent.html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+    assert.match(sent.html, /Harbour &amp; Co/);
+    assert.match(sent.text, /First line <script>alert\(1\)<\/script>\n\nSecond line/);
+    assert.match(sent.text, /Email: morgan@example\.test/);
+  });
+
+  it("shows a missing business as not given", async () => {
+    const { job } = await contactJob({ business: null });
+    const email = fakeEmailGateway();
+
+    await contactProcessor(email).process(job);
+
+    assert.match(email.sent[0].text, /Business: Not given/);
+  });
+
+  it("skips the send and logs at info when no contact inbox is configured", async () => {
+    const { job } = await contactJob();
+    const email = fakeEmailGateway();
+    const { process, log } = contactProcessor(email, { contactInbox: null });
+
+    const result = await process(job);
+
+    assert.deepEqual(result, { sent: false, skipped: true });
+    assert.equal(email.sent.length, 0);
+    assert.deepEqual(
+      log.entries.map((entry) => [entry.level, entry.args[1]]),
+      [["info", "Contact email skipped: CONTACT_INBOX_EMAIL is not set. The message is stored."]],
+    );
+    assert.doesNotMatch(logged(log), /morgan@example\.test/);
+  });
+
+  it("follows the development redirect but keeps the sender as Reply-To", async () => {
+    const { job } = await contactJob();
+    const email = fakeEmailGateway();
+
+    await contactProcessor(email, { devRedirect: REDIRECT }).process(job);
+
+    assert.equal(email.sent[0].to, REDIRECT);
+    assert.equal(email.sent[0].replyTo, "morgan@example.test");
+    assert.match(email.sent[0].text, /this email was meant for hello@example\.test/);
+  });
+
+  it("skips a message deleted before the send", async () => {
+    const { message, job } = await contactJob();
+    await prisma.contactMessage.delete({ where: { id: message.id } });
+    const email = fakeEmailGateway();
+
+    const result = await contactProcessor(email).process(job);
+
+    assert.deepEqual(result, { sent: false, skipped: true });
+    assert.equal(email.sent.length, 0);
+  });
+
+  it("sends other emails without a Reply-To", async () => {
+    const { job } = await invitationJob();
+    const email = fakeEmailGateway();
+
+    await contactProcessor(email).process(job);
+
+    assert.equal("replyTo" in email.sent[0], false);
   });
 });

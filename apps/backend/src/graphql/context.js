@@ -48,7 +48,9 @@ function assertBillingGateway(billingGateway) {
   const valid =
     billingGateway !== null &&
     typeof billingGateway === "object" &&
-    BILLING_GATEWAY_METHODS.every((name) => typeof billingGateway[name] === "function");
+    BILLING_GATEWAY_METHODS.every(
+      (name) => typeof billingGateway[name] === "function",
+    );
 
   if (!valid) {
     throw new TypeError(
@@ -61,7 +63,9 @@ function assertStorageGateway(storageGateway) {
   const valid =
     storageGateway !== null &&
     typeof storageGateway === "object" &&
-    STORAGE_GATEWAY_METHODS.every((name) => typeof storageGateway[name] === "function");
+    STORAGE_GATEWAY_METHODS.every(
+      (name) => typeof storageGateway[name] === "function",
+    );
 
   if (!valid) {
     throw new TypeError(
@@ -98,11 +102,15 @@ function assertDependencies({
   assertRedis(redis);
 
   if (notifier === null || typeof notifier?.enqueue !== "function") {
-    throw new TypeError("createContextFactory requires a notifier with enqueue.");
+    throw new TypeError(
+      "createContextFactory requires a notifier with enqueue.",
+    );
   }
 
   if (trustProxy !== undefined && typeof trustProxy !== "boolean") {
-    throw new TypeError("createContextFactory requires trustProxy to be a boolean.");
+    throw new TypeError(
+      "createContextFactory requires trustProxy to be a boolean.",
+    );
   }
 
   if (prisma === null || typeof prisma !== "object") {
@@ -149,9 +157,7 @@ export function createContextFactory(dependencies) {
     }
 
     if (!BEARER_PREFIX.test(authHeader)) {
-      throw unauthenticated(
-        "Authorization header must use the Bearer scheme.",
-      );
+      throw unauthenticated("Authorization header must use the Bearer scheme.");
     }
 
     const token = authHeader.replace(BEARER_PREFIX, "").trim();
@@ -166,7 +172,8 @@ export function createContextFactory(dependencies) {
       userId: decoded.uid,
       email: decoded.email ?? null,
       emailVerified: decoded.email_verified === true,
-      name: typeof decoded.name === "string" && decoded.name ? decoded.name : null,
+      name:
+        typeof decoded.name === "string" && decoded.name ? decoded.name : null,
       isSuperAdmin: decoded.superAdmin === true,
     };
   }
@@ -183,12 +190,13 @@ export function createContextFactory(dependencies) {
   // Yoga's request-scoped logger from the initial context.
   return async function createContext({ request, req, log }) {
     const authHeader = request.headers.get("authorization");
+    const ip = clientIp({ request, req, trustProxy });
     const limitByIp = () =>
       enforceRateLimit({
         redis,
         log,
         bucket: RATE_LIMITS.ANONYMOUS,
-        id: clientIp({ request, req, trustProxy }),
+        id: ip,
       });
 
     let identity = ANONYMOUS_IDENTITY;
@@ -204,7 +212,12 @@ export function createContextFactory(dependencies) {
         throw error;
       }
 
-      await enforceRateLimit({ redis, log, bucket: RATE_LIMITS.USER, id: identity.userId });
+      await enforceRateLimit({
+        redis,
+        log,
+        bucket: RATE_LIMITS.USER,
+        id: identity.userId,
+      });
     } else {
       await limitByIp();
     }
@@ -217,6 +230,8 @@ export function createContextFactory(dependencies) {
       storageGateway,
       notifier,
       redis,
+      // The rate limit bucket id for this client, for the per-IP contact limit in the plugin.
+      clientIp: ip,
     };
   };
 }

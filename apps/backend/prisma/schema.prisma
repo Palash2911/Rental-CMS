@@ -75,6 +75,13 @@ enum BillingInterval {
   YEAR
 }
 
+enum ContactTopic {
+  ENTERPRISE
+  ACCOUNT_HELP
+  BILLING
+  OTHER
+}
+
 //// CORE MODELS
 
 model User {
@@ -447,4 +454,20 @@ model ActivityLog {
   @@index([ownerAccountId, entityType, createdAt, id])
   @@index([createdAt, id])
   @@index([performedByUserId, createdAt, id])
+}
+
+// A message from the public contact form. Stored before the email is enqueued, so it
+// survives a lost email; deleted by the cleanup job after CONTACT_MESSAGE_RETENTION_DAYS.
+model ContactMessage {
+  id String @id @default(cuid())
+
+  name     String
+  email    String
+  business String?
+  topic    ContactTopic
+  message  String
+
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
 }

@@ -11,6 +11,7 @@ export const ENTITY_TYPES = Object.freeze({
   OWNER_ACCOUNT_MEMBER: "OwnerAccountMember",
   LEAVE_REQUEST: "LeaveRequest",
   RECEIPT_UPLOAD: "ReceiptUpload",
+  CONTACT_MESSAGE: "ContactMessage",
 });
 
 export const ACTIVITY_ACTIONS = Object.freeze({

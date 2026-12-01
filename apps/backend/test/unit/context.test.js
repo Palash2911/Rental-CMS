@@ -138,6 +138,7 @@ describe("createContext", () => {
         storageGateway,
         notifier,
         redis,
+        clientIp: "unknown",
       },
     );
   });

@@ -1,3 +1,5 @@
+import { EMAIL_TYPES } from "./events.js";
+
 /** The BullMQ queue emails go through; the worker is its only consumer. */
 export const EMAIL_QUEUE = "email";
 
@@ -26,8 +28,17 @@ const ENQUEUE_TIMEOUT_MS = 1000;
  */
 export const DAILY_EMAIL_BUDGET_PER_ACCOUNT = 20;
 
+/**
+ * Most contact form emails sent per UTC day, across all senders. Past it the message is still
+ * stored, only the email is dropped (and logged).
+ */
+export const CONTACT_DAILY_EMAIL_BUDGET = 50;
+
 const BUDGET_KEY_PREFIX = "email-budget";
-// One key per account per UTC day; it outlives its day by an hour, then expires.
+// Its own prefix, so the global key can never collide with an account id.
+const CONTACT_BUDGET_KEY_PREFIX = "email-budget-contact";
+// One key per account (or for contact emails) per UTC day; it outlives its day by an hour,
+// then expires.
 const BUDGET_WINDOW_MS = 25 * 60 * 60 * 1000;
 const ISO_DATE_LENGTH = 10;
 
@@ -36,28 +47,48 @@ const MESSAGES = Object.freeze({
     "Email not queued: Redis is unavailable. The email is lost (no outbox yet).",
   OVER_BUDGET:
     "Email dropped: the owner account has used its daily email budget.",
+  OVER_CONTACT_BUDGET:
+    "Email dropped: the contact form has used its daily email budget. The message is stored.",
   NO_ACCOUNT: "Email dropped: it names no owner account to charge.",
   BUDGET_SKIPPED:
     "Email budget not checked: Redis is unavailable. The email is queued anyway.",
 });
 
-function budgetKey(ownerAccountId, now) {
-  return `${BUDGET_KEY_PREFIX}:${ownerAccountId}:${now.toISOString().slice(0, ISO_DATE_LENGTH)}`;
+function utcDay(now) {
+  return now.toISOString().slice(0, ISO_DATE_LENGTH);
+}
+
+// Contact emails are charged to the global contact budget; every other email to its owner
+// account. Returns null for any other email with no account, which is dropped.
+function budgetFor(email, now) {
+  if (email.type === EMAIL_TYPES.CONTACT_MESSAGE) {
+    return {
+      key: `${CONTACT_BUDGET_KEY_PREFIX}:${utcDay(now)}`,
+      limit: CONTACT_DAILY_EMAIL_BUDGET,
+      overMessage: MESSAGES.OVER_CONTACT_BUDGET,
+    };
+  }
+
+  if (!email.ownerAccountId) {
+    return null;
+  }
+
+  return {
+    key: `${BUDGET_KEY_PREFIX}:${email.ownerAccountId}:${utcDay(now)}`,
+    limit: DAILY_EMAIL_BUDGET_PER_ACCOUNT,
+    overMessage: MESSAGES.OVER_BUDGET,
+  };
 }
 
 // Fails open like the rate limit: with Redis down the budget cannot be counted, and the
 // enqueue right after would fail too, so nothing extra gets through.
-async function withinBudget({ redis, log, email, now }) {
+async function withinBudget({ redis, log, email, budget }) {
   try {
     const [count] = await withTimeout(
-      redis.rateLimitHit(
-        budgetKey(email.ownerAccountId, now),
-        1,
-        BUDGET_WINDOW_MS,
-      ),
+      redis.rateLimitHit(budget.key, 1, BUDGET_WINDOW_MS),
       ENQUEUE_TIMEOUT_MS,
     );
-    return count <= DAILY_EMAIL_BUDGET_PER_ACCOUNT;
+    return count <= budget.limit;
   } catch (error) {
     log.warn(
       { err: error, emailType: email.type, emailKey: email.key },
@@ -82,8 +113,9 @@ function withTimeout(promise, timeoutMs) {
 
 /**
  * Wraps a BullMQ queue as the notifier the API, the webhook and the jobs use. `enqueue`
- * charges each `{ type, key, ownerAccountId, data }` to its account's daily budget
- * (`redis` must have `rateLimitHit`), then adds it (job id = key). It never throws: a
+ * charges each `{ type, key, ownerAccountId, data }` to its account's daily budget, or a
+ * contact email to the global contact budget (`redis` must have `rateLimitHit`), then adds
+ * it (job id = key). It never throws: a
  * failure or a dropped email is logged at `warn` with the type and key only, and the
  * caller's write stands (project owner, option A).
  */
@@ -102,13 +134,15 @@ export function createEmailNotifier({
           ownerAccountId: email.ownerAccountId,
         };
 
-        if (!email.ownerAccountId) {
+        const budget = budgetFor(email, now());
+
+        if (!budget) {
           log.error(context, MESSAGES.NO_ACCOUNT);
           continue;
         }
 
-        if (!(await withinBudget({ redis, log, email, now: now() }))) {
-          log.warn(context, MESSAGES.OVER_BUDGET);
+        if (!(await withinBudget({ redis, log, email, budget }))) {
+          log.warn(context, budget.overMessage);
           continue;
         }
 

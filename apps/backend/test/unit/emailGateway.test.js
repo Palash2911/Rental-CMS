@@ -84,6 +84,14 @@ describe("email gateway send", () => {
     assert.ok(options.signal instanceof AbortSignal);
   });
 
+  it("passes replyTo to Resend only when it is given", async () => {
+    const resend = resendReturning({ data: { id: "email_2" }, error: null, headers: {} });
+
+    await createEmailGateway(resend.client).send({ ...MESSAGE, replyTo: "sender@example.test" });
+
+    assert.equal(resend.calls[0].payload.replyTo, "sender@example.test");
+  });
+
   it("reports an already-sent email as success and throws EmailDeliveryError otherwise", async () => {
     const duplicate = resendReturning({ data: null, error: { name: "invalid_idempotent_request", statusCode: 422, message: "x" }, headers: {} });
     assert.deepEqual(await createEmailGateway(duplicate.client).send(MESSAGE), { id: null, alreadySent: true });

@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import {
   BillingInterval,
   BillingPlan,
+  ContactTopic,
   HouseStatus,
   InvitationStatus,
   IssueStatus,
@@ -376,5 +377,19 @@ export async function createReceiptUpload(
       discardedAt,
       ...(createdAt ? { createdAt } : {}),
     },
+  });
+}
+
+/** A stored contact form message, inserted directly. */
+export function createContactMessage({
+  name = "Casey Contact",
+  email = uniqueEmail("contact"),
+  business = null,
+  topic = ContactTopic.OTHER,
+  message = "Hello there.",
+  createdAt,
+} = {}) {
+  return prisma.contactMessage.create({
+    data: { name, email, business, topic, message, ...(createdAt ? { createdAt } : {}) },
   });
 }

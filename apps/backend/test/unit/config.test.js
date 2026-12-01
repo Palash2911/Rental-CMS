@@ -203,6 +203,7 @@ describe("parseConfig", () => {
         validEnv({
           NODE_ENV: "production",
           FRONTEND_URL: "https://app.example.test",
+          CONTACT_INBOX_EMAIL: "hello@example.test",
           STRIPE_SECRET_KEY: "rk_live_Key",
         }),
       ).isProduction,
@@ -366,6 +367,7 @@ describe("parseConfig", () => {
         resendApiKey: "re_SuperSecretResendKey",
         from: "Rental CMS <notifications@example.test>",
         devRedirect: null,
+        contactInbox: null,
       },
     );
     assert.match(
@@ -456,6 +458,42 @@ describe("parseConfig", () => {
     assert.match(
       configError(validEnv({ FRONTEND_URL: "javascript:alert(1)" })),
       /FRONTEND_URL must be an http:\/\/ or https:\/\/ URL/,
+    );
+  });
+
+  it("makes CONTACT_INBOX_EMAIL optional outside production and required in production", () => {
+    for (const NODE_ENV of ["development", "test"]) {
+      assert.equal(parseConfig(validEnv({ NODE_ENV })).email.contactInbox, null);
+    }
+
+    assert.equal(
+      parseConfig(validEnv({ CONTACT_INBOX_EMAIL: "hello@example.test" })).email
+        .contactInbox,
+      "hello@example.test",
+    );
+    assert.equal(
+      parseConfig(validEnv({ CONTACT_INBOX_EMAIL: "" })).email.contactInbox,
+      null,
+    );
+    assert.match(
+      configError(
+        validEnv({ NODE_ENV: "production", FRONTEND_URL: "https://app.example.test" }),
+      ),
+      /CONTACT_INBOX_EMAIL is required when NODE_ENV is production/,
+    );
+    assert.match(
+      configError(
+        validEnv({
+          NODE_ENV: "production",
+          FRONTEND_URL: "https://app.example.test",
+          CONTACT_INBOX_EMAIL: "",
+        }),
+      ),
+      /CONTACT_INBOX_EMAIL is required when NODE_ENV is production/,
+    );
+    assert.match(
+      configError(validEnv({ CONTACT_INBOX_EMAIL: "not an email" })),
+      /CONTACT_INBOX_EMAIL must be an email address/,
     );
   });
 });

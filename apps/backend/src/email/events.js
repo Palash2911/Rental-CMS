@@ -10,6 +10,7 @@ export const EMAIL_TYPES = Object.freeze({
   PAYMENT_FAILED: "paymentFailed",
   ACCOUNT_READ_ONLY: "accountReadOnly",
   DELETION_SCHEDULED: "deletionScheduled",
+  CONTACT_MESSAGE: "contactMessage",
 });
 
 // BullMQ refuses ":" in job ids, and the key is also the BullMQ job id; Resend accepts
@@ -147,5 +148,18 @@ export function deletionScheduledEmail({
     key: key("deletion-scheduled", activityLogId),
     ownerAccountId,
     data: { ownerAccountId, deletionScheduledAt, reason },
+  };
+}
+
+/**
+ * To the contact inbox. No owner account exists to charge, so the notifier charges the
+ * global contact budget instead.
+ */
+export function contactMessageEmail({ contactMessageId }) {
+  return {
+    type: EMAIL_TYPES.CONTACT_MESSAGE,
+    key: key("contact-message", contactMessageId),
+    ownerAccountId: null,
+    data: { contactMessageId },
   };
 }

@@ -70,7 +70,13 @@ describe("worker wiring", () => {
 
     const summary = await processJob({ id: "1", name: "cleanup" });
 
-    assert.deepEqual(summary, { job: "cleanup", tenantInvitations: 0, memberInvitations: 0, stripeEvents: 0 });
+    assert.deepEqual(summary, {
+      job: "cleanup",
+      tenantInvitations: 0,
+      memberInvitations: 0,
+      stripeEvents: 0,
+      contactMessages: 0,
+    });
     assert.equal(log.entries[0].level, "info");
     await assert.rejects(processJob({ id: "2", name: "notAJob" }), /Unknown maintenance job/);
   });

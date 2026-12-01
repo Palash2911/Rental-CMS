@@ -4,10 +4,11 @@ import { after, beforeEach, describe, it } from "node:test";
 
 import { Queue, Worker } from "bullmq";
 
-import { tenantInvitationEmail } from "../../src/email/events.js";
+import { contactMessageEmail, tenantInvitationEmail } from "../../src/email/events.js";
 import { EMAIL_FAILURES, EmailDeliveryError } from "../../src/email/gateway.js";
 import { createEmailProcessor } from "../../src/email/processor.js";
 import {
+  CONTACT_DAILY_EMAIL_BUDGET,
   createEmailNotifier,
   DAILY_EMAIL_BUDGET_PER_ACCOUNT,
   EMAIL_JOB_OPTIONS,
@@ -178,5 +179,73 @@ describe("daily email budget per owner account", () => {
 
     assert.equal(await queue.getJob(email.key), undefined);
     assert.equal(log.entries[0].level, "error");
+  });
+});
+
+describe("global contact email budget", () => {
+  const OVER_CONTACT_BUDGET =
+    "Email dropped: the contact form has used its daily email budget. The message is stored.";
+
+  function contactEmail(index) {
+    return contactMessageEmail({ contactMessageId: `ccontactbudget${index}` });
+  }
+
+  it(`queues ${CONTACT_DAILY_EMAIL_BUDGET} contact emails per UTC day, drops the rest and logs each drop at warn`, async () => {
+    const log = recordingLogger();
+    const now = new Date("2026-11-22T10:00:00.000Z");
+    const emails = Array.from({ length: CONTACT_DAILY_EMAIL_BUDGET + 2 }, (_, index) => contactEmail(index));
+
+    await notifierFor(log, { now: () => now }).enqueue(emails);
+
+    const queued = await Promise.all(emails.map((email) => queue.getJob(email.key)));
+    assert.deepEqual(
+      queued.map((job) => job !== undefined),
+      emails.map((_, index) => index < CONTACT_DAILY_EMAIL_BUDGET),
+    );
+    const drops = log.entries.filter((entry) => entry.args[1] === OVER_CONTACT_BUDGET);
+    assert.deepEqual(drops.map((entry) => entry.args[0].emailKey), emails.slice(-2).map((email) => email.key));
+    assert.ok(drops.every((entry) => entry.level === "warn"));
+  });
+
+  it("starts a new contact budget the next UTC day and never charges an owner account's budget", async () => {
+    const day = new Date("2026-11-22T23:59:00.000Z");
+    const nextDay = new Date("2026-11-23T00:01:00.000Z");
+    const full = Array.from({ length: CONTACT_DAILY_EMAIL_BUDGET }, (_, index) => contactEmail(index));
+    const accountEmail = {
+      type: "paymentFailed",
+      key: "contact-budget-test/account/0",
+      ownerAccountId: "cacctcontact1",
+      data: { ownerAccountId: "cacctcontact1" },
+    };
+
+    await notifierFor(recordingLogger(), { now: () => day }).enqueue(full);
+    await notifierFor(recordingLogger(), { now: () => day }).enqueue([accountEmail]);
+    await notifierFor(recordingLogger(), { now: () => nextDay }).enqueue([contactEmail(99)]);
+
+    assert.ok(await queue.getJob(accountEmail.key));
+    assert.ok(await queue.getJob(contactEmail(99).key));
+  });
+
+  it("applies only to contactMessage: any other email with no owner account is still dropped at error", async () => {
+    const log = recordingLogger();
+    const orphan = {
+      type: "trialEnding",
+      key: "contact-budget-test/orphan",
+      ownerAccountId: null,
+      data: {},
+    };
+    const contact = contactEmail(0);
+    const now = new Date("2026-11-22T10:00:00.000Z");
+
+    await notifierFor(log, { now: () => now }).enqueue([orphan, contact]);
+
+    assert.equal(await queue.getJob(orphan.key), undefined);
+    assert.ok(await queue.getJob(contact.key));
+    assert.deepEqual(
+      log.entries.map((entry) => [entry.level, entry.args[1]]),
+      [["error", "Email dropped: it names no owner account to charge."]],
+    );
+    assert.deepEqual(await redis.keys("email-budget-contact:*"), ["email-budget-contact:2026-11-22"]);
+    assert.equal(Number(await redis.get("email-budget-contact:2026-11-22")), 1);
   });
 });

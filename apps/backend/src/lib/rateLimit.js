@@ -7,13 +7,24 @@ import { TooManyRequestsError } from "./errors.js";
 /** Every limit uses the same fixed window, started by a key's first hit. */
 export const RATE_LIMIT_WINDOW_MS = 60_000;
 
-/** Requests (or root mutation fields) allowed per window, per bucket. */
+const CONTACT_WINDOW_MS = 60 * 60_000;
+
+/**
+ * Requests (or root mutation fields) allowed per window, per bucket. A bucket's `windowMs`
+ * replaces RATE_LIMIT_WINDOW_MS for that bucket only.
+ */
 export const RATE_LIMITS = Object.freeze({
   ANONYMOUS: Object.freeze({ name: "ip", limit: 60 }),
   USER: Object.freeze({ name: "user", limit: 300 }),
   MUTATION: Object.freeze({ name: "mutation", limit: 60 }),
   SENSITIVE: Object.freeze({ name: "sensitive", limit: 10 }),
+  // Per client IP, for anonymous and signed-in callers alike: the public form is the one
+  // mutation anyone can call, and each call stores a row and sends an email.
+  CONTACT: Object.freeze({ name: "contact", limit: 5, windowMs: CONTACT_WINDOW_MS }),
 });
+
+/** Mutations counted against the per-IP contact bucket. */
+export const CONTACT_MUTATIONS = Object.freeze(["submitContactMessage"]);
 
 /** Mutations that cost money, send something or hit Stripe; they share one tighter bucket. */
 export const SENSITIVE_MUTATIONS = Object.freeze([
@@ -131,7 +142,7 @@ export async function enforceRateLimit({ redis, log, bucket, id, amount = 1 }) {
     [count, remainingMs] = await redis.rateLimitHit(
       `${KEY_PREFIX}:${bucket.name}:${id}`,
       amount,
-      RATE_LIMIT_WINDOW_MS,
+      bucket.windowMs ?? RATE_LIMIT_WINDOW_MS,
     );
   } catch (error) {
     log.warn({ err: error, bucket: bucket.name }, FAIL_OPEN_MESSAGE);
@@ -215,11 +226,20 @@ function countSensitive(type, fields) {
   return fields.filter((name) => names.includes(name)).length;
 }
 
+function countContact(type, fields) {
+  return type === OperationTypeNode.MUTATION
+    ? fields.filter((name) => CONTACT_MUTATIONS.includes(name)).length
+    : 0;
+}
+
 /**
- * Yoga plugin for the per-user mutation and sensitive limits, which need the parsed
- * operation. Each root field counts as one hit, so one request cannot run many through
- * aliases. Anonymous requests are covered by the per-IP limit in createContext instead.
+ * Yoga plugin for the limits that need the parsed operation: the per-IP contact limit (every
+ * caller) and the per-user mutation and sensitive limits (signed-in callers only). Each root
+ * field counts as one hit, so one request cannot run many through aliases. Other anonymous
+ * requests are covered by the per-IP limit in createContext only.
  */
+// `context.clientIp` is the bucket id createContext computed with the same rules as the
+// anonymous limit.
 export function createRateLimitPlugin() {
   return {
     async onExecute({ args, setResultAndStopExecution }) {
@@ -230,36 +250,27 @@ export function createRateLimitPlugin() {
       );
       const isMutation = type === OperationTypeNode.MUTATION;
       const sensitive = countSensitive(type, fields);
+      const contact = countContact(type, fields);
+      const limitsUser =
+        Boolean(context.userId) && (isMutation || sensitive > 0);
 
-      if (
-        !context.userId ||
-        (!isMutation && sensitive === 0) ||
-        fields.length === 0
-      ) {
+      if (fields.length === 0 || (contact === 0 && !limitsUser)) {
         return;
       }
 
-      const common = {
-        redis: context.redis,
-        log: context.log,
-        id: context.userId,
-      };
-
       try {
-        if (isMutation) {
+        if (contact > 0) {
           await enforceRateLimit({
-            ...common,
-            bucket: RATE_LIMITS.MUTATION,
-            amount: fields.length,
+            redis: context.redis,
+            log: context.log,
+            bucket: RATE_LIMITS.CONTACT,
+            id: context.clientIp,
+            amount: contact,
           });
         }
 
-        if (sensitive > 0) {
-          await enforceRateLimit({
-            ...common,
-            bucket: RATE_LIMITS.SENSITIVE,
-            amount: sensitive,
-          });
+        if (limitsUser) {
+          await enforceUserLimits(context, { isMutation, fields, sensitive });
         }
       } catch (error) {
         if (!(error instanceof TooManyRequestsError)) {
@@ -270,4 +281,28 @@ export function createRateLimitPlugin() {
       }
     },
   };
+}
+
+async function enforceUserLimits(context, { isMutation, fields, sensitive }) {
+  const common = {
+    redis: context.redis,
+    log: context.log,
+    id: context.userId,
+  };
+
+  if (isMutation) {
+    await enforceRateLimit({
+      ...common,
+      bucket: RATE_LIMITS.MUTATION,
+      amount: fields.length,
+    });
+  }
+
+  if (sensitive > 0) {
+    await enforceRateLimit({
+      ...common,
+      bucket: RATE_LIMITS.SENSITIVE,
+      amount: sensitive,
+    });
+  }
 }
